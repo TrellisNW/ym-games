@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trellis YM Christmas Games</title>
+<style>
+  /* The game menu. A snowy night scene is drawn on the #bg canvas behind everything;
+     each game card has its own little animated preview canvas. Sprites come from the
+     games' own assets folders, so this page has no files of its own. */
+  html, body { margin: 0; min-height: 100%; background: #000058; }
+  body { color: #fcfcfc; font: bold 16px monospace; }
+  canvas { image-rendering: pixelated; image-rendering: crisp-edges; display: block; }
+  #bg { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 0; }
+  main { position: relative; z-index: 1; min-height: 100vh; box-sizing: border-box; padding: 18px 12px 120px;
+         display: flex; flex-direction: column; align-items: center; gap: 14px; }
+  #title { width: min(92vw, 640px); height: auto; }
+  .cards { display: flex; flex-wrap: wrap; justify-content: center; gap: 22px; }
+  /* a game card looks like a chunky NES cartridge */
+  .card { width: min(84vw, 280px); display: block; text-decoration: none; color: #fcfcfc; background: #000;
+          border: 4px solid #fcfcfc; box-shadow: 6px 6px 0 #000, 0 0 0 4px var(--c) inset; padding: 8px;
+          transition: transform .12s; outline: none; }
+  .card:hover, .card:focus-visible { transform: translateY(-6px) rotate(-1deg); box-shadow: 8px 12px 0 #000, 0 0 0 4px #f8b800 inset; }
+  .card:active { transform: translateY(-2px) scale(.98); }
+  .card canvas { width: 100%; border: 3px solid #000; box-sizing: border-box; }
+  .name { margin: 8px 0 2px; font-size: 22px; letter-spacing: 1px; text-align: center; color: var(--c2);
+          text-shadow: 2px 0 #000, -2px 0 #000, 0 2px #000, 0 -2px #000, 3px 3px #000; }
+  .tag { text-align: center; font-size: 12px; color: #bcbcbc; min-height: 2.4em; }
+  .play { display: block; margin: 6px auto 2px; width: max-content; padding: 4px 14px; background: var(--c); border: 3px solid #fcfcfc;
+          animation: blink 1s steps(2) infinite; }
+  .card:hover .play, .card:focus-visible .play { animation: none; background: #f8b800; color: #000; }
+  @keyframes blink { 50% { filter: brightness(1.5); } }
+  .hint { color: #f8b800; text-shadow: 2px 2px #000; animation: blink 1.2s steps(2) infinite; }
+  @media (prefers-reduced-motion: reduce) { .play, .hint { animation: none; } .card { transition: none; } }
+</style>
+</head>
+<body>
+<canvas id="bg"></canvas>
+<main>
+  <canvas id="title" width="240" height="74" role="img" aria-label="Trellis YM Christmas Games"></canvas>
+  <div class="hint">PICK A GAME!</div>
+  <div class="cards">
+    <a class="card" href="reindeer-hunt/" style="--c:#d82800;--c2:#fcfcfc">
+      <canvas data-scene="hunt" width="160" height="96"></canvas>
+      <div class="name">REINDEER HUNT</div>
+      <div class="tag">TAG THE FLYING REINDEER!</div>
+      <span class="play">PLAY &#9654;</span>
+    </a>
+    <a class="card" href="star-chase/" style="--c:#6844fc;--c2:#f8b800">
+      <canvas data-scene="star" width="160" height="96"></canvas>
+      <div class="name">STAR CHASE</div>
+      <div class="tag">RIDE A CAMEL. FOLLOW THE STAR TO BETHLEHEM.</div>
+      <span class="play">PLAY &#9654;</span>
+    </a>
+    <a class="card" href="sled-rush/" style="--c:#00a800;--c2:#58d854">
+      <canvas data-scene="sled" width="160" height="96"></canvas>
+      <div class="name">SLED RUSH</div>
+      <div class="tag">RACE DOWN THE HILL. DODGE THE SNOWBALLS!</div>
+      <span class="play">PLAY &#9654;</span>
+    </a>
+  </div>
+</main>
+<script>
+"use strict";
+// ---------------------------------------------------------------------
+// sprites: kids, camel, star and sled come from the games' assets folders
+// ---------------------------------------------------------------------
+const KIDS = ["zack", "haily", "cj", "micah", "abbey", "lainey", "jude", "kasra", "jacob", "ruth", "quinn",
+              "vivian", "kelsey", "greg", "kayl", "mathis", "emma", "dylan", "killian", "orion", "joseph"];
+const IMG = {};
+function load(key, src) { const i = new Image(); i.onload = () => (i.ok = true); i.src = src; IMG[key] = i; }
+KIDS.forEach(n => { load("kid_" + n, "star-chase/assets/kids/" + n + ".png"); load("back_" + n, "sled-rush/assets/kids-back/" + n + ".png"); });
+for (const k of ["camel1", "camel2", "star", "cactus"]) load(k, "star-chase/assets/" + k + ".png");
+for (const k of ["sledback", "snowman", "present"]) load(k, "sled-rush/assets/" + k + ".png");
+const ok = k => IMG[k] && IMG[k].ok;
+const pick = () => KIDS[Math.floor(Math.random() * KIDS.length)];
+
+// pixel grids drawn right here (one letter = one color, "." = see-through)
+const PAL = { K: "#000000", W: "#fcfcfc", R: "#d82800", r: "#881400", Y: "#f8b800", y: "#ac7c00", N: "#9c4a00",
+              O: "#fca044", G: "#00a800", d: "#005800", w: "#bcbcbc", B: "#0058f8", C: "#3cbcfc" };
+const DEER = [   // the reindeer from the party show, two running frames, facing right
+  ["..........y..y..", "..........yy.y..", "...........yyy..", "...........NNN..", "...........NKNNR", "W.........NNNNN.",
+   ".NNNNNNNNNNN....", ".NNNNNNNNNN.....", ".NOOOOOONN......", ".N.N....N.N.....", "N...N..N...N....", "................"],
+  ["..........y..y..", "..........yy.y..", "...........yyy..", "...........NNN..", "...........NKNNR", "W.........NNNNN.",
+   ".NNNNNNNNNNN....", ".NNNNNNNNNN.....", ".NOOOOOONN......", "..NN....NN......", "...N.....N......", "................"]];
+function grid(ctx, rows, x, y, s = 1, flip = false) {
+  const w = rows[0].length;
+  rows.forEach((r, j) => { for (let i = 0; i < w; i++) { const c = r[flip ? w - 1 - i : i]; if (c !== ".") { ctx.fillStyle = PAL[c]; ctx.fillRect(Math.round(x + i * s), Math.round(y + j * s), s, s); } } });
+}
+const rect = (ctx, x, y, w, h, c) => { ctx.fillStyle = c; ctx.fillRect(Math.round(x), Math.round(y), w, h); };
+// a kid: whole body standing on footY, or just head and shirt (seated)
+function kid(ctx, name, cx, footY, seatH) {
+  const im = IMG["kid_" + name]; if (!im || !im.ok) return;
+  if (seatH) ctx.drawImage(im, 0, 0, im.width, seatH, Math.round(cx - im.width / 2), Math.round(footY - seatH), im.width, seatH);
+  else ctx.drawImage(im, Math.round(cx - im.width / 2), Math.round(footY - im.height));
+}
+function crown(ctx, x, y) {   // little wise-man crown, x = left of the kid's head
+  rect(ctx, x + 6, y - 3, 12, 3, "#f8b800"); rect(ctx, x + 6, y - 5, 2, 2, "#f8b800"); rect(ctx, x + 11, y - 6, 2, 3, "#f8b800"); rect(ctx, x + 16, y - 5, 2, 2, "#f8b800");
+}
+function snowflakes(ctx, flakes, W, H, dt, wind = 6) {
+  for (const f of flakes) {
+    f.y += f.v * dt; f.x += Math.sin(f.y / 9 + f.p) * 6 * dt + wind * dt;
+    if (f.y > H) { f.y = -2; f.x = Math.random() * W; }
+    if (f.x > W) f.x -= W;
+    rect(ctx, f.x, f.y, f.s, f.s, "#fcfcfc");
+  }
+}
+const makeFlakes = (n, W, H) => Array.from({ length: n }, () => ({ x: Math.random() * W, y: Math.random() * H, v: 8 + Math.random() * 16, s: Math.random() < 0.2 ? 2 : 1, p: Math.random() * 6 }));
+
+// ---------------------------------------------------------------------
+// the title: YM CHRISTMAS GAMES in the games' pixel font, letters bobbing in a wave
+// ---------------------------------------------------------------------
+const FONT = {A:[14,17,17,31,17,17,17],C:[14,17,16,16,16,17,14],E:[31,16,16,30,16,16,31],G:[14,17,16,23,17,17,15],H:[17,17,17,31,17,17,17],I:[14,4,4,4,4,4,14],L:[16,16,16,16,16,16,31],M:[17,27,21,21,17,17,17],R:[30,17,17,30,20,18,17],S:[15,16,16,14,1,1,30],T:[31,4,4,4,4,4,4],Y:[17,17,17,10,4,4,4]," ":[0,0,0,0,0,0,0]};
+const titleCv = document.getElementById("title"), tctx = titleCv.getContext("2d");
+function bigText(ctx, s, cx, y, size, color, t, wave) {
+  const w = s.length * 6 * size - size; let x = cx - w / 2;
+  for (let i = 0; i < s.length; i++) {
+    const g = FONT[s[i]], dy = Math.round(Math.sin(t * 4 + i * 0.6) * wave);
+    for (const [ox, oy, c] of [[-1, 0, "#000"], [1, 0, "#000"], [0, -1, "#000"], [0, 1, "#000"], [2, 2, "#000"], [0, 0, color]])
+      for (let r = 0; r < 7; r++) for (let b = 0; b < 5; b++)
+        if (g[r] & (16 >> b)) rect(ctx, x + i * 6 * size + b * size + ox * size / 2, y + dy + r * size + oy * size / 2, size, size, c);
+  }
+}
+function drawTitle(t) {
+  tctx.clearRect(0, 0, 240, 74);
+  bigText(tctx, "TRELLIS YM", 120, 3, 2, "#fcfcfc", t, 1);
+  bigText(tctx, "CHRISTMAS", 120, 20, 4, "#d82800", t, 2);
+  // holly on each side
+  for (const x of [2, 230]) { rect(tctx, x, 30, 8, 5, "#00a800"); rect(tctx, x + 2, 28, 4, 9, "#00a800"); rect(tctx, x + 3, 35, 3, 3, "#d82800"); }
+}
+// "GAMES" goes under the title as a smaller line
+const titleGames = (t) => bigText(tctx, "GAMES", 120, 56, 2, "#f8b800", t, 1);
+
+// ---------------------------------------------------------------------
+// the background: night sky, moon, twinkling stars, snow, hills, a Christmas tree,
+// a reindeer sleigh flying past now and then, and a few kids wandering the snow
+// ---------------------------------------------------------------------
+const bg = document.getElementById("bg"), bctx = bg.getContext("2d");
+let BW = 0, BH = 0, PIX = 3, stars = [], bgFlakes = [], walkers = [], walkNext = 0, sleigh = null, sleighNext = 3;
+function fitBg() {
+  PIX = innerWidth < 700 ? 2 : 3;
+  BW = Math.ceil(innerWidth / PIX); BH = Math.ceil(innerHeight / PIX);
+  bg.width = BW; bg.height = BH;
+  stars = Array.from({ length: Math.round(BW * BH / 500) }, () => ({ x: Math.random() * BW, y: Math.random() * BH * 0.6, p: Math.random() * 6 }));
+  bgFlakes = makeFlakes(Math.round(BW * BH / 260), BW, BH);
+}
+addEventListener("resize", fitBg); fitBg();
+const groundY = () => BH - Math.max(26, Math.round(BH * 0.12));
+function drawTree(x, base, t) {
+  const tiers = [[0, 34], [10, 28], [20, 22], [30, 16]];
+  rect(bctx, x - 3, base - 6, 6, 6, "#503000");
+  tiers.forEach(([up, w]) => { for (let i = 0; i < 12; i++) rect(bctx, x - (w * (i + 1) / 12) / 2, base - 6 - up - 12 + i, w * (i + 1) / 12, 1, i % 4 ? "#005800" : "#00a800"); });
+  const lights = [[-10, -12], [8, -14], [-4, -22], [6, -24], [-7, -32], [3, -34], [0, -42]], cols = ["#d82800", "#f8b800", "#3cbcfc", "#f878f8"];
+  lights.forEach(([dx, dy], i) => rect(bctx, x + dx, base + dy, 2, 2, cols[(i + Math.floor(t * 2)) % cols.length]));
+  // star on top
+  const sy = base - 54; rect(bctx, x - 1, sy - 2, 3, 7, "#f8b800"); rect(bctx, x - 3, sy, 7, 3, "#f8b800");
+}
+function drawBg(t, dt) {
+  // sky in NES-style bands
+  const bands = ["#000058", "#00006c", "#1c1c78", "#2c2c90"];
+  bands.forEach((c, i) => rect(bctx, 0, Math.floor(BH * 0.6 * i / bands.length), BW, Math.ceil(BH * 0.6 / bands.length) + 1, c));
+  rect(bctx, 0, BH * 0.6, BW, BH * 0.4, "#2c2c90");
+  for (const s of stars) if (Math.sin(t * 2 + s.p * 3) > -0.6) rect(bctx, s.x, s.y, 1, 1, Math.sin(t * 3 + s.p) > 0.7 ? "#f8b800" : "#fcfcfc");
+  // moon
+  const mx = BW - 30, my = BW < 300 ? Math.round(BH * 0.2) : 22;   // lower on phones, clear of the title
+  rect(bctx, mx - 7, my - 4, 14, 8, "#fce0a8"); rect(bctx, mx - 4, my - 7, 8, 14, "#fce0a8"); rect(bctx, mx - 6, my - 6, 12, 12, "#fce0a8");
+  rect(bctx, mx - 2, my - 6, 6, 4, "#2c2c90"); rect(bctx, mx, my - 7, 7, 12, "#2c2c90");
+  // the sleigh
+  if (!sleigh && (sleighNext -= dt) <= 0) sleigh = { x: -110, y: 14 + Math.random() * BH * 0.22, who: pick() };
+  if (sleigh) {
+    sleigh.x += 34 * dt;
+    const sx = sleigh.x, sy = sleigh.y + Math.sin(t * 3) * 3;
+    for (let i = 0; i < 3; i++) grid(bctx, DEER[Math.floor(t * 8 + i) % 2], sx + 50 + i * 20, sy + Math.sin(t * 6 + i) * 2, 1);
+    rect(bctx, sx + 30, sy + 7, 22, 1, "#9c4a00");   // reins
+    const im = IMG["kid_" + sleigh.who];
+    if (im && im.ok) bctx.drawImage(im, 0, 0, im.width, 20, Math.round(sx + 8), Math.round(sy - 10), im.width, 20);
+    rect(bctx, sx, sy + 2, 34, 9, "#d82800"); rect(bctx, sx, sy + 2, 34, 2, "#f8b800"); rect(bctx, sx - 2, sy - 2, 5, 13, "#d82800");
+    rect(bctx, sx - 2, sy + 12, 38, 2, "#f8b800"); rect(bctx, sx + 34, sy + 10, 2, 3, "#f8b800");
+    if (Math.floor(t * 10) % 2) rect(bctx, sx - 6 - Math.random() * 6, sy + 6 + Math.random() * 6, 1, 1, "#f8b800");   // sparkles
+    if (sx > BW + 20) { sleigh = null; sleighNext = 8 + Math.random() * 8; }
+  }
+  // snowy hills and ground
+  const gy = groundY();
+  for (let x = 0; x < BW; x++) {
+    const h1 = Math.sin(x / 37) * 8 + Math.sin(x / 13) * 3, h2 = Math.sin(x / 23 + 2) * 5;
+    rect(bctx, x, gy - 22 + h1, 1, BH, "#a4e4fc");
+    rect(bctx, x, gy - 8 + h2, 1, BH, "#d8f8f8");
+  }
+  rect(bctx, 0, gy, BW, BH - gy, "#fcfcfc");
+  drawTree(Math.min(46, BW * 0.14), gy + 2, t);
+  if (BW > 260) drawTree(BW - 40, gy + 4, t + 1.3);
+  // kids wandering: a random few come and go, hop, and stop
+  const maxWalk = Math.max(2, Math.min(7, Math.floor(BW / 50)));
+  if ((walkNext -= dt) <= 0) {
+    walkNext = 1 + Math.random() * 2.5;
+    if (walkers.length < maxWalk) {
+      const dir = Math.random() < 0.5 ? 1 : -1, free = KIDS.filter(n => !walkers.some(w => w.n === n));
+      walkers.push({ n: free[Math.floor(Math.random() * free.length)], dir, x: dir > 0 ? -14 : BW + 14, sp: 10 + Math.random() * 16,
+                     y: gy + 4 + Math.random() * Math.max(1, BH - gy - 8), hop: 0, stop: 0, next: 1 + Math.random() * 2 });
+      walkers.sort((a, b) => a.y - b.y);
+    }
+  }
+  for (const w of walkers) {
+    if (w.stop > 0) w.stop -= dt; else w.x += w.dir * w.sp * dt;
+    if ((w.next -= dt) <= 0) { w.next = 1 + Math.random() * 2.5; const r = Math.random(); if (r < 0.45) w.hop = 0.01; else if (r < 0.7) w.stop = 0.6 + Math.random(); }
+    if (w.hop) { w.hop += dt; if (w.hop > 0.45) w.hop = 0; }
+    const lift = w.hop ? Math.sin(w.hop / 0.45 * Math.PI) * 9 : w.stop > 0 ? 0 : Math.floor(t * 6 + w.x) % 2;
+    kid(bctx, w.n, w.x, w.y - lift);
+  }
+  walkers = walkers.filter(w => w.x > -20 && w.x < BW + 20);
+  snowflakes(bctx, bgFlakes, BW, BH, dt);
+}
+
+// ---------------------------------------------------------------------
+// the game previews (each canvas is 160x96)
+// ---------------------------------------------------------------------
+const PW = 160, PH = 96;
+const scenes = [...document.querySelectorAll("canvas[data-scene]")].map(cv => ({ cv, ctx: cv.getContext("2d"), type: cv.dataset.scene, t: 0, flakes: makeFlakes(26, PW, PH), who: pick(), whoT: 0 }));
+
+// Reindeer Hunt: reindeer bound across the snowy field; the crosshair hunts them; TAG!
+function sceneHunt(s, dt) {
+  const c = s.ctx, t = s.t;
+  rect(c, 0, 0, PW, PH, "#1c1c78"); rect(c, 0, 0, PW, 30, "#000058");
+  for (let i = 0; i < 14; i++) rect(c, (i * 37) % PW, (i * 23) % 40, 1, 1, "#fcfcfc");
+  for (let x = 0; x < PW; x++) rect(c, x, 62 + Math.sin(x / 15) * 3, 1, 40, "#d8f8f8");
+  rect(c, 0, 72, PW, 24, "#fcfcfc");
+  // pine trees for cover
+  for (const tx of [22, 132]) { rect(c, tx - 2, 66, 4, 6, "#503000"); for (let i = 0; i < 18; i++) rect(c, tx - i / 2, 48 + i, i, 1, i % 6 ? "#005800" : "#00a800"); }
+  // the reindeer: each run takes 3.2 s, alternating flying and running
+  const run = Math.floor(t / 3.2), u = (t % 3.2) / 3.2, fly = run % 2 === 1;
+  const dir = run % 3 === 2 ? -1 : 1, x = dir > 0 ? -34 + u * (PW + 40) : PW + 6 - u * (PW + 40);
+  const y = fly ? 30 + Math.sin(u * Math.PI * 2) * 10 : 46 - Math.abs(Math.sin(t * 7)) * 8;
+  const tagged = u > 0.55 && run % 2 === 0;
+  if (!tagged || Math.floor(t * 12) % 2) {
+    if (fly) { const im = IMG["kid_" + s.who]; if (im && im.ok) c.drawImage(im, 0, 0, im.width, 20, Math.round(x + (dir > 0 ? 2 : 6)), Math.round(y - 12), im.width, 20); }
+    grid(c, DEER[Math.floor(t * 8) % 2], x, y, 2, dir < 0);
+  }
+  // crosshair drifts toward the reindeer
+  const cx = x + 16 + Math.sin(t * 2.3) * (tagged ? 0 : 14), cy = y + 10 + Math.cos(t * 1.7) * (tagged ? 0 : 10);
+  for (const [dx, dy, w, h] of [[-9, 0, 6, 2], [4, 0, 6, 2], [0, -9, 2, 6], [0, 4, 2, 6]]) rect(c, cx + dx, cy + dy, w, h, "#d82800");
+  rect(c, cx, cy, 2, 2, "#fcfcfc");
+  if (tagged && u < 0.85) { rect(c, PW / 2 - 22, 8, 44, 12, "#000"); tiny(c, "TAG!", PW / 2, 11, "#f8b800"); }
+  if (u < dt / 3.2 * 1.5) s.who = pick();
+}
+// Star Chase: a wise man on a camel crossing the desert at night, following the star
+function sceneStar(s, dt) {
+  const c = s.ctx, t = s.t;
+  rect(c, 0, 0, PW, PH, "#000058"); rect(c, 0, 50, PW, 20, "#1c1c78");
+  for (let i = 0; i < 18; i++) if (Math.sin(t * 2 + i) > -0.5) rect(c, (i * 41) % PW, (i * 17) % 48, 1, 1, "#fcfcfc");
+  const scroll = t * 40;
+  for (let x = 0; x < PW; x++) {
+    rect(c, x, 58 + Math.sin((x + scroll * 0.3) / 22) * 5, 1, 40, "#503000");
+    rect(c, x, 68 + Math.sin((x + scroll * 0.6) / 14 + 1) * 3, 1, 40, "#9c4a00");
+  }
+  rect(c, 0, 78, PW, 18, "#fca044");
+  // the star, with a glow and a beam
+  const sx = 120, sy = 18 + Math.sin(t * 1.5) * 2;
+  c.fillStyle = "rgba(248,184,0,.18)"; c.beginPath(); c.arc(sx, sy, 16 + Math.sin(t * 4) * 2, 0, 7); c.fill();
+  if (ok("star")) c.drawImage(IMG.star, Math.round(sx - 15), Math.round(sy - 13)); else rect(c, sx - 4, sy - 4, 8, 8, "#f8b800");
+  // a cactus rolls by and the camel hops it
+  const cx = PW + 20 - ((t * 60) % (PW + 80));
+  if (ok("cactus")) c.drawImage(IMG.cactus, Math.round(cx), 52);
+  const near = cx - 46, hop = near > -20 && near < 34 ? Math.sin((near + 20) / 54 * Math.PI) * 26 : 0;
+  const camY = 80 - 36 - hop, camX = 30;
+  // kid on top (head and shirt) with a crown, then the camel
+  const im = IMG["kid_" + s.who];
+  if (im && im.ok) { c.drawImage(im, 0, 0, im.width, 22, camX + 7, Math.round(camY + 15 - 22), im.width, 22); crown(c, camX + 7, Math.round(camY + 15 - 22)); }
+  const cam = IMG[hop ? "camel2" : Math.floor(t * 6) % 2 ? "camel1" : "camel2"];
+  if (cam && cam.ok) c.drawImage(cam, camX, Math.round(camY)); else rect(c, camX, camY, 48, 36, "#d8a060");
+  if ((s.whoT += dt) > 4) { s.whoT = 0; s.who = pick(); }
+}
+// Sled Rush: from behind the sled, racing down a snowy track past trees and a snowman
+function sceneSled(s, dt) {
+  const c = s.ctx, t = s.t, hor = 30;
+  rect(c, 0, 0, PW, hor, "#3cbcfc"); rect(c, 0, hor - 6, PW, 6, "#a4e4fc");
+  for (const [mx, mh] of [[20, 14], [60, 20], [110, 16], [150, 12]]) for (let i = 0; i < mh; i++) rect(c, mx - i, hor - mh + i, i * 2, 1, i < 4 ? "#fcfcfc" : "#6888fc");
+  rect(c, 0, hor, PW, PH - hor, "#d8f8f8");
+  // the track: a trapezoid with stripes rushing toward you
+  for (let y = hor; y < PH; y++) {
+    const k = (y - hor) / (PH - hor), half = 8 + k * 70;
+    rect(c, PW / 2 - half, y, half * 2, 1, "#fcfcfc");
+    const z = 1 / (k + 0.05), stripe = Math.floor(z * 3 - t * 9) % 2 === 0;
+    if (stripe) { rect(c, PW / 2 - half, y, 2, 1, "#a4e4fc"); rect(c, PW / 2 + half - 2, y, 2, 1, "#a4e4fc"); }
+  }
+  // trees and a snowman zooming past on the sides
+  for (let i = 0; i < 4; i++) {
+    const k = ((t * 0.6 + i / 4) % 1), sc = 0.2 + k * k * 1.4, y = hor + k * k * (PH - hor), side = i % 2 ? 1 : -1;
+    const x = PW / 2 + side * (14 + k * k * 96);
+    if (i === 3 && ok("snowman")) { const im = IMG.snowman; c.drawImage(im, Math.round(x - im.width * sc / 2), Math.round(y - im.height * sc), Math.round(im.width * sc), Math.round(im.height * sc)); continue; }
+    const h = 34 * sc; rect(c, x - 1 * sc, y - 4 * sc, 2 * sc + 1, 4 * sc + 1, "#503000");
+    for (let j = 0; j < h; j++) rect(c, x - (j / h) * 10 * sc, y - 4 * sc - h + j, (j / h) * 20 * sc + 1, 1, j % 6 < 4 ? "#005800" : "#00a800");
+  }
+  // a present to grab
+  const pk = (t * 0.5) % 1, ps = 0.3 + pk * pk * 1.2;
+  if (ok("present")) c.drawImage(IMG.present, Math.round(PW / 2 + 20 * pk - 9 * ps), Math.round(hor + pk * pk * (PH - hor) - 16 * ps), Math.round(18 * ps), Math.round(16 * ps));
+  // the rider, swaying between lanes
+  const lane = Math.sin(t * 1.3) * 28, rx = PW / 2 + lane, ry = PH - 8, tilt = Math.cos(t * 1.3) * 0.15;
+  c.save(); c.translate(rx, ry); c.rotate(-tilt);
+  const im = IMG["back_" + s.who];
+  if (im && im.ok) c.drawImage(im, 0, 0, im.width, 22, -im.width / 2, -26, im.width, 22);
+  if (ok("sledback")) c.drawImage(IMG.sledback, -16, -8); else rect(c, -16, -8, 32, 10, "#d82800");
+  c.restore();
+  // snow spray
+  for (let i = 0; i < 4; i++) rect(c, rx - 16 + Math.random() * 32, ry + Math.random() * 6, 1, 1, "#fcfcfc");
+  if ((s.whoT += dt) > 4) { s.whoT = 0; s.who = pick(); }
+}
+// tiny 1x text for the previews
+function tiny(c, s, cx, y, color) {
+  const F = { T: [31, 4, 4, 4, 4, 4, 4], A: [14, 17, 17, 31, 17, 17, 17], G: [14, 17, 16, 23, 17, 17, 15], "!": [4, 4, 4, 4, 4, 0, 4] };
+  let x = cx - (s.length * 6 - 1) / 2;
+  for (const ch of s) { const g = F[ch]; for (let r = 0; r < 7; r++) for (let b = 0; b < 5; b++) if (g[r] & (16 >> b)) rect(c, x + b, y + r, 1, 1, color); x += 6; }
+}
+const DRAW = { hunt: sceneHunt, star: sceneStar, sled: sceneSled };
+
+// ---------------------------------------------------------------------
+let last = performance.now(), time = 0;
+const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now; time += dt;
+  const d = still ? 0 : dt;
+  drawBg(time, d);
+  drawTitle(still ? 0 : time); titleGames(time);
+  for (const s of scenes) {
+    s.t += d; DRAW[s.type](s, d);
+    if (s.type !== "star") snowflakes(s.ctx, s.flakes, PW, PH, d, s.type === "sled" ? -20 : 6);
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
