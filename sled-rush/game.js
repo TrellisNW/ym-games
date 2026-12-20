@@ -891,7 +891,7 @@ function drawOver(dt) {
 // =====================================================================
 let last = performance.now();
 function frame(now) {
-  const dt = Math.min(0.05, (now - last) / 1000);
+  const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));
   last = now; time += dt;
   if (state === "title") drawTitle(dt);
   else if (state === "select") drawSelect(dt);
