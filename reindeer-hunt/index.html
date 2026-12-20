@@ -191,7 +191,7 @@ let SND_EL=null;
 function huntMusic(){if(STANDALONE&&!MUTED&&AC&&!mus.on)playSong(bag(),'menu');}
 // Leaderboard screen (online version): a button opens the top 10 for any level; the game pauses meanwhile
 const LBT=[[44,'EASY'],[128,'MEDIUM'],[212,'HARD']];
-function lbOpen(){const g=HG;if(!g||g.ph==='name'||g.ph==='saving')return;if(g.lb){g.lb=null;return;}g.lb={d:g.diff||0};LB.load();}
+function lbOpen(){const g=HG;if(!g||g.ph==='name'||g.ph==='saving')return;if(g.lb){g.lb=null;return;}g.lb={d:g.ph==='select'?1:(g.diff||0)};LB.load();}
 function lbTap(x,y){const g=HG;if(y>=20&&y<=32){const i=LBT.findIndex(([tx])=>x>=tx&&x<tx+64);if(i>=0){g.lb.d=i;return;}}g.lb=null;}
 function drawLB(){const g=HG,D=DIFF[g.lb.d];box(12,3,296,152,'K','Y');text('LEADERBOARD',160,8,'Y',1,'c');
  LBT.forEach(([x,n],i)=>{const on=i===g.lb.d,c=DIFF[i].c;box(x,20,64,12,on?c:'K',c);text(n,x+32,23,on?'K':c,1,'c');});
